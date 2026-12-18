@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+[[ ${2:-} == /boot/initramfs-linux.img ]] || exit 0
+[[ ${1:-} -ef /boot/vmlinuz-linux ]] || {
+    echo 'Unexpected kernel for primary linux initramfs' >&2
+    exit 1
+}
+exec /usr/local/bin/chromebook-boot rebuild

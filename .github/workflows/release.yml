@@ -1,0 +1,64 @@
+name: Build Chromebook installer
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: New release tag (for example v0.1.0)
+        required: true
+      depthcharge:
+        description: Full upstream depthcharge-tools commit (blank resolves master once)
+      vboot:
+        description: Full upstream vboot_reference commit (blank resolves main once)
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare clean Arch build
+        run: |
+          pacman -Syu --needed --noconfirm git sudo libzip python-build python-installer python-setuptools python-wheel python-packaging archinstall linux lz4
+          useradd -m builder
+          echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          chown -R builder:builder .
+      - name: Pin sources, package and test
+        shell: bash
+        env:
+          DEPTHCHARGE_REV: ${{ inputs.depthcharge }}
+          VBOOT_REV: ${{ inputs.vboot }}
+        run: |
+          set -euo pipefail
+          export DEPTHCHARGE_REV=${DEPTHCHARGE_REV:-$(git ls-remote https://github.com/alpernebbi/depthcharge-tools.git refs/heads/master | cut -f1)}
+          export VBOOT_REV=${VBOOT_REV:-$(git ls-remote https://chromium.googlesource.com/chromiumos/platform/vboot_reference refs/heads/main | cut -f1)}
+          sudo -u builder -H --preserve-env=DEPTHCHARGE_REV,VBOOT_REV bash scripts/build.sh
+          python scripts/check-arch.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-installer
+          path: build/installer/
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-installer
+          path: build/installer
+      - name: Create draft release
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
+          bash scripts/release.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          gh release create "$TAG" release/* --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file release/SOURCES

@@ -1,0 +1,28 @@
+pkgname=chromebook-vboot-utils
+pkgver=1
+pkgrel=1
+arch=(x86_64)
+license=(BSD-3-Clause)
+url=https://chromium.googlesource.com/chromiumos/platform/vboot_reference
+pkgdesc="ChromeOS kernel signing, development keys and GPT tools"
+depends=(glibc openssl libzip libarchive util-linux-libs)
+makedepends=(git)
+options=(!lto !debug)
+source=("vboot::git+$url#commit=${VBOOT_REV:?Specify a full upstream commit}")
+sha256sums=('SKIP')
+
+build() {
+    cd vboot
+    test "$(git rev-parse HEAD)" = "$VBOOT_REV"
+    make WERROR= USE_FLASHROM=0 HAVE_FLASHROM=0 HAVE_NSS=0 futil cgpt
+}
+
+package() {
+    cd vboot
+    install -Dm755 build/futility/futility "$pkgdir/usr/bin/futility"
+    install -Dm755 build/cgpt/cgpt "$pkgdir/usr/bin/cgpt"
+    ln -s futility "$pkgdir/usr/bin/vbutil_kernel"
+    install -Dm644 -t "$pkgdir/usr/share/vboot/devkeys" \
+        tests/devkeys/{kernel.keyblock,kernel_data_key.vbprivk,kernel_subkey.vbpubk}
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+/build/
+/release/
+packages/*/pkg/
+packages/*/src/
+packages/vboot/vboot/
+packages/depthcharge/depthcharge/
+*.pkg.tar.*

@@ -1,0 +1,33 @@
+pkgname=chromebook-depthcharge-tools
+pkgver=1
+pkgrel=1
+arch=(any)
+options=(!debug)
+license=(GPL-2.0-or-later)
+url=https://github.com/alpernebbi/depthcharge-tools
+pkgdesc="Upstream mkdepthcharge for native Chromebook kernel updates"
+depends=(python python-packaging chromebook-vboot-utils zstd xz gzip lz4 bzip2 file)
+makedepends=(git python-build python-installer python-setuptools python-wheel)
+source=("depthcharge::git+$url.git#commit=${DEPTHCHARGE_REV:?Specify a full upstream commit}")
+sha256sums=('SKIP')
+
+build() {
+    cd depthcharge
+    test "$(git rev-parse HEAD)" = "$DEPTHCHARGE_REV"
+    python -m build --wheel --no-isolation
+}
+
+package() {
+    cd depthcharge
+    # A private pure Python path survives Arch's Python minor version upgrades.
+    python -m installer --prefix=/usr --destdir="$srcdir/stage" dist/*.whl
+    install -d "$pkgdir/usr/lib/chromebook-depthcharge"
+    cp -a "$srcdir"/stage/usr/lib/python*/site-packages/depthcharge_tools* \
+        "$pkgdir/usr/lib/chromebook-depthcharge/"
+    install -Dm755 /dev/stdin "$pkgdir/usr/bin/mkdepthcharge" <<'EOF'
+#!/bin/sh
+export PYTHONPATH=/usr/lib/chromebook-depthcharge
+exec /usr/bin/python -P -s -c 'import sys; from depthcharge_tools.mkdepthcharge import mkdepthcharge; sys.exit(mkdepthcharge.main())' "$@"
+EOF
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE COPYRIGHT
+}
