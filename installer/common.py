@@ -7,6 +7,7 @@ import subprocess
 KERNEL = "fe3a2a5d-4f32-41a7-b725-accc3285a309"
 LINUX = "0fc63daf-8483-4772-8e79-3d69d8477de4"
 GIB = 1024**3
+VERSION = "0.2.0"
 DISK = re.compile(r"/dev/(?:sd[a-z]+|mmcblk\d+|nvme\d+n\d+)")
 
 

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: New release tag (for example v0.1.0)
+        description: New release tag (for example v0.2.0)
         required: true
       depthcharge:
         description: Full upstream depthcharge-tools commit (blank resolves master once)
@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - name: Prepare clean Arch build
         run: |
-          pacman -Syu --needed --noconfirm git sudo libzip python-build python-installer python-setuptools python-wheel python-packaging archinstall linux lz4
+          pacman -Syu --needed --noconfirm git sudo libzip python-build python-installer python-setuptools python-wheel python-packaging archinstall linux lz4 zstd e2fsprogs
           useradd -m builder
           echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
           chown -R builder:builder .

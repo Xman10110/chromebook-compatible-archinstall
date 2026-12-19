@@ -8,7 +8,36 @@ keydir=$(mktemp -d)
 trap 'rm -rf -- "$keydir"' EXIT
 openssl genpkey -algorithm Ed25519 -out "$keydir/private.pem"
 openssl pkey -in "$keydir/private.pem" -pubout -out "$keydir/public.pem"
-(cd release && sha256sum installer.tar.gz > SHA256SUMS)
+# Embed the tested bundle so both the Linux builder and Archiso launcher work offline.
+{
+    cat <<'HEAD'
+#!/usr/bin/env bash
+# Chromebook recovery bundle
+set -euo pipefail
+umask 077
+export RECOVERY_SCRIPT="$(realpath "$0")"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+base64 -d > "$work/payload" <<'PAYLOAD'
+HEAD
+    base64 release/installer.tar.gz
+    echo PAYLOAD
+    printf 'echo "%s  $work/payload" | sha256sum --check -\n' "$(sha256sum release/installer.tar.gz | cut -d' ' -f1)"
+    cat <<'TAIL'
+tar -xzf "$work/payload" -C "$work"
+if [[ ${0##*/} == create-recovery-usb.sh || ${1:-} == --usb ]]; then
+    if [[ ${1:-} == --usb ]]; then shift; fi
+    python -B -E -s "$work/installer/usb.py" "$@"
+else
+    python -B -E -s "$work/installer/install.py" "$@"
+fi
+TAIL
+} > release/recovery.sh
+chmod +x release/recovery.sh
+cp release/recovery.sh release/create-recovery-usb.sh
+sha256sum release/{recovery,create-recovery-usb}.sh
+
+(cd release && sha256sum installer.tar.gz recovery.sh create-recovery-usb.sh SOURCES > SHA256SUMS)
 openssl pkeyutl -sign -inkey "$keydir/private.pem" -rawin -in release/SHA256SUMS -out release/SHA256SUMS.sig
 python - "$1" "$keydir/public.pem" <<'PY'
 from pathlib import Path

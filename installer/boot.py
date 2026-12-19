@@ -10,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from diagnostics import diagnose
 from common import boot_target, device_id, exclusive, inventory, require, run
 
 STATE = Path("/var/lib/chromebook-boot")
@@ -96,14 +97,25 @@ def update(device, cfg, action):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("status", "verify", "rebuild", "restore"))
-    action = parser.parse_args().action
+    parser.add_argument("action", choices=("status", "verify", "rebuild", "restore", "diagnose"))
+    parser.add_argument("--report", type=Path, help="Save sanitized diagnostic JSON to a new file")
+    args = parser.parse_args()
+    action = args.action
+    require(not args.report or action == "diagnose", "--report requires diagnose")
     require(os.geteuid() == 0, "Run as root")
     os.umask(0o077)
     STATE.mkdir(exist_ok=True, mode=0o700)
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         cfg = json.loads(CONFIG.read_text())
+        if action == "diagnose":
+            report = diagnose(cfg, STATE, validate, compare)
+            print(json.dumps(report, indent=2))
+            if args.report:
+                with args.report.open("x") as dest:
+                    json.dump(report, dest, indent=2)
+            require(all(report["checks"].values()), "Check failed. Use offline boot repair")
+            return
         disk, kernel = boot_target(inventory(), cfg, device_id(os.stat("/").st_dev))
         require(0 < cfg["limit"] <= kernel["size"], "Invalid firmware size limit")
         if action == "status":
@@ -113,7 +125,7 @@ def main():
             for file in STATE.glob("*.vboot"):
                 print(file, file.stat().st_size, "bytes")
             return
-        with os.fdopen(exclusive(kernel["path"], True), "r+b") as device:
+        with os.fdopen(exclusive(kernel["path"], action != "verify"), "rb" if action == "verify" else "r+b") as device:
             require(device_id(os.fstat(device.fileno()).st_rdev) == kernel["maj:min"],
                     "Unexpected partition device")
             update(device, cfg, action)

@@ -19,6 +19,6 @@ for file in SHA256SUMS SHA256SUMS.sig installer.tar.gz; do
 done
 printf '%s  SHA256SUMS\n' "$digest" | sha256sum --check -
 openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-sha256sum --check SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 tar -xzf installer.tar.gz
 python -E -s installer/install.py "$@" </dev/tty

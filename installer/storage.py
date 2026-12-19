@@ -1,5 +1,8 @@
 """Live environment checks and destructive installation boundary."""
 import json
+from contextlib import contextmanager
+import fcntl
+import stat
 import os
 from pathlib import Path
 
@@ -32,9 +35,11 @@ def check_unused(rows, disk):
                     f"Active storage dependency on {part['path']}")
 
 
-def live_safety(rows, disk):
+def idle(rows, disk, live=True):
     check_unused(rows, disk)
     devices = [disk, *children(rows, disk)]
+    require(not any(p.get("label") == "ARCH_BACKUP" for p in devices),
+            "Protected recovery disk. Use the USB builder --update to refresh its launcher.")
     numbers = {p["maj:min"] for p in devices}
     for p in devices:
         holders = Path("/sys/dev/block", p["maj:min"], "holders")
@@ -42,7 +47,14 @@ def live_safety(rows, disk):
     for line in Path("/proc/swaps").read_text().splitlines()[1:]:
         info = os.stat(line.split()[0])
         require(device_id(info.st_rdev or info.st_dev) not in numbers, "Target contains swap")
-    check_live_image(rows, devices, numbers)
+    if live:
+        check_live_image(rows, devices, numbers)
+    else:
+        check_loops(numbers)
+
+
+def live_safety(rows, disk):
+    idle(rows, disk)
     os.close(exclusive(disk["path"]))
 
 
@@ -71,6 +83,13 @@ def partition(original):
     return kernel, root
 
 
+def check_loops(numbers):
+    loops = json.loads(read("losetup", "-J", "-l", "-O", "NAME,BACK-FILE,BACK-MAJ:MIN"))["loopdevices"]
+    require(all(loop["back-maj:min"] and loop["back-maj:min"] not in numbers for loop in loops),
+            "Disk backs an active loop device or unknown storage")
+    return loops
+
+
 def check_live_image(rows, devices, numbers):
     # Find the actual lower layer of the live overlay, even after boot media removal.
     options = read("findmnt", "-nro", "OPTIONS", "-T", "/")
@@ -78,11 +97,8 @@ def check_live_image(rows, devices, numbers):
     require(lower.startswith("/run/archiso/") and ":" not in lower,
             "Cannot prove this is a supported Archiso overlay")
     source = read("findmnt", "-nro", "SOURCE", "-T", lower)
-    loops = json.loads(read("losetup", "-J", "-l", "-O", "NAME,BACK-FILE,BACK-MAJ:MIN"))["loopdevices"]
+    loops = check_loops(numbers)
     live = unique([l for l in loops if l["name"] == source], "Cannot identify Archiso loop")
-    for loop in loops:
-        require(loop["back-maj:min"] and loop["back-maj:min"] not in numbers,
-                "Target backs a loop device or its backing storage is unknown")
     backing = live["back-file"]
     require(backing and Path(backing).is_file() and
             device_id(os.stat(backing).st_dev) == live["back-maj:min"],
@@ -94,3 +110,27 @@ def check_live_image(rows, devices, numbers):
         require(not any(p["fstype"] == "iso9660" or (p["label"] or "").startswith("ARCH_")
                         for p in devices), "Boot with copytoram=y to reuse ISO media")
     print("Live image verified in RAM" if ram else "Using separate live media")
+
+
+@contextmanager
+def locked_disk(original, *, write=False, live=True):
+    """Take exclusive ownership and check the same disk is still attached."""
+    rows = inventory()
+    disk = disk_for(rows, original)
+    idle(rows, disk, live)
+    with os.fdopen(exclusive(disk["path"], write), "r+b" if write else "rb") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISBLK(info.st_mode) and device_id(info.st_rdev) == disk["maj:min"]
+                and stream.seek(0, 2) == disk["size"], "Disk identity or size changed")
+        disk_for(inventory(), original)
+        stream.seek(0)
+        yield stream
+
+
+def rescan(disk):
+    disk_for(inventory(), disk)
+    run("blockdev", "--rereadpt", disk["path"])
+    run("udevadm", "trigger", "--action=change", "/sys/dev/block/" + disk["maj:min"])
+    run("udevadm", "settle")
+    disk_for(inventory(), disk)
